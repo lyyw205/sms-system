@@ -19,14 +19,15 @@ class RealReservationProvider:
     def __init__(self, business_id: str, cookie: str):
         self.business_id = business_id
         self.cookie = cookie
-        self.base_url = "https://new.smartplace.naver.com"
+        self.base_url = "https://partner.booking.naver.com"
+        self.api_base_url = "https://api-partner.booking.naver.com/v3.0"
 
     def _get_headers(self) -> Dict[str, str]:
         return {
             'Accept': 'application/json, text/plain, */*',
             'Accept-Encoding': 'gzip, deflate, br, zstd',
             'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
-            'Referer': f'{self.base_url}/bizes/place/{self.business_id}',
+            'Referer': f'{self.base_url}/bizes/{self.business_id}/booking-list-view',
             'Sec-Ch-Ua': '"Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145"',
             'Sec-Ch-Ua-Mobile': '?0',
             'Sec-Ch-Ua-Platform': '"Windows"',
@@ -60,7 +61,7 @@ class RealReservationProvider:
         end_str = end_date.strftime("%Y-%m-%dT23%%3A59%%3A59.999Z")
 
         url = (
-            f"{self.base_url}/api/booking/v3.0/businesses/{self.business_id}/bookings"
+            f"{self.base_url}/api/businesses/{self.business_id}/bookings"
             f"?bizItemTypes=STANDARD"
             f"&bookingStatusCodes="
             f"&dateDropdownType=CUSTOM"
@@ -331,7 +332,7 @@ class RealReservationProvider:
     async def _get_user_info_with_client(self, user_id: str, client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
         """Get user info using a shared httpx client (called from _process_raw_data)."""
         url = (
-            f"{self.base_url}/api/booking/v3.0/businesses/{self.business_id}/users/{user_id}"
+            f"{self.api_base_url}/businesses/{self.business_id}/users/{user_id}"
             f"?revisitPeriod=%27%27&noCache={int(datetime.now().timestamp() * 1000)}"
         )
         try:
@@ -345,7 +346,7 @@ class RealReservationProvider:
     async def get_user_info(self, user_id: str) -> Optional[Dict[str, Any]]:
         """Get user information (age, gender, visit count) from Naver API."""
         url = (
-            f"{self.base_url}/api/booking/v3.0/businesses/{self.business_id}/users/{user_id}"
+            f"{self.api_base_url}/businesses/{self.business_id}/users/{user_id}"
             f"?revisitPeriod=%27%27&noCache={int(datetime.now().timestamp() * 1000)}"
         )
         try:
@@ -439,7 +440,7 @@ class RealReservationProvider:
     async def fetch_biz_items(self) -> List[Dict[str, Any]]:
         """Fetch business item (product/room type) list from Naver API"""
         url = (
-            f"{self.base_url}/api/booking/v3.0/businesses/{self.business_id}/biz-items"
+            f"{self.api_base_url}/businesses/{self.business_id}/biz-items"
             f"?noCache={int(datetime.now().timestamp() * 1000)}"
         )
 
