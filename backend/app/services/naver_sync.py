@@ -3,7 +3,7 @@ Shared Naver reservation sync logic.
 Used by both the API endpoint and the scheduler job.
 """
 from datetime import datetime, timedelta
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 import logging
@@ -681,6 +681,11 @@ def _split_multi_room_reservations(
     return reservations + extras
 
 
+def _is_masked(value: Optional[str]) -> bool:
+    """네이버가 가린 개인정보 값인지 (예: '김*용', '***-****-7531')."""
+    return bool(value) and "*" in value
+
+
 def _create_reservation(res_data: Dict[str, Any]) -> Reservation:
     """Create a new Reservation from Naver API data."""
     try:
@@ -766,15 +771,26 @@ def _update_reservation(db: Session, existing: Reservation, res_data: Dict[str, 
     # PR1: 5 개 운영자 편집 가능 필드를 Mutator 통과 (manually_edited_fields 가드).
     # naver_room_type 은 NAVER=always 유지 (운영자 편집 안 함).
     from app.services.reservation_mutator import ReservationMutator, ChangeSource
+    contact_changes = {
+        "customer_name":    res_data.get("customer_name",    existing.customer_name),
+        "phone":            res_data.get("phone",            existing.phone),
+        "visitor_name":     res_data.get("visitor_name",     existing.visitor_name),
+        "visitor_phone":    res_data.get("visitor_phone",    existing.visitor_phone),
+    }
+    # 네이버는 개인정보 열람 인증 세션이 없으면 이름·연락처를 가려서 준다 (김*용, ***-****-7531).
+    # 가려진 값으로 이미 가진 원본을 덮어쓰지 않는다.
+    for field, incoming in list(contact_changes.items()):
+        if _is_masked(incoming) and not _is_masked(getattr(existing, field)):
+            del contact_changes[field]
+            diag(
+                "naver_sync.masked_contact_skipped",
+                level="info",
+                reservation_id=existing.id,
+                field=field,
+            )
     ReservationMutator.apply_changes(
         db, existing, ChangeSource.NAVER,
-        {
-            "customer_name":    res_data.get("customer_name",    existing.customer_name),
-            "phone":            res_data.get("phone",            existing.phone),
-            "visitor_name":     res_data.get("visitor_name",     existing.visitor_name),
-            "visitor_phone":    res_data.get("visitor_phone",    existing.visitor_phone),
-            "special_requests": res_data.get("custom_form_input", existing.special_requests),
-        },
+        {**contact_changes, "special_requests": res_data.get("custom_form_input", existing.special_requests)},
     )
     existing.naver_biz_item_id = res_data.get("naver_biz_item_id", existing.naver_biz_item_id)
     existing.naver_room_type = res_data.get("room_type", existing.naver_room_type)

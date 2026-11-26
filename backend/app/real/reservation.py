@@ -39,6 +39,38 @@ class RealReservationProvider:
             'Cookie': self.cookie,
         }
 
+    async def _extend_privacy_session(self, client: httpx.AsyncClient) -> None:
+        """네이버 「개인정보 조회」 인증 세션을 연장한다 (2026-11-26~).
+
+        세션이 없으면 예약 응답의 이름·연락처가 가려져 온다. 세션은 로그인 세션(쿠키)에
+        묶여 있고 마지막 활동 후 24시간 유효 — 파트너센터 화면이 사용자 활동마다 부르는
+        session/extend 를 동기화 때마다 불러 유지한다. 세션이 끊겼으면 사람이 파트너센터에서
+        다시 인증하고 그 브라우저 쿠키를 넣어야 한다.
+        """
+        url = f"{self.base_url}/api/businesses/{self.business_id}/privacy-auth/session/extend"
+        headers = {**self._get_headers(), 'Content-Type': 'application/json; charset=UTF-8'}
+        body = json.dumps({"activityAt": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"})
+        try:
+            response = await client.post(url, headers=headers, content=body, timeout=10.0)
+            data = response.json() if response.status_code == 200 else {}
+        except Exception as e:
+            logger.warning(f"[Naver] privacy-auth extend failed: {e}")
+            return
+        if data.get("valid"):
+            diag("naver_api.privacy_session.extended", level="verbose", expires_at=data.get("expiresAt"))
+        else:
+            logger.warning(
+                f"[Naver] 개인정보 조회 인증 세션 없음 (biz={self.business_id}, "
+                f"status={response.status_code}, reason={data.get('reason')}) — 이름·연락처가 가려져 옴"
+            )
+            diag(
+                "naver_api.privacy_session.invalid",
+                level="critical",
+                business_id=self.business_id,
+                status=response.status_code,
+                reason=data.get("reason"),
+            )
+
     async def _fetch_page(self, client: httpx.AsyncClient, start_date: datetime, end_date: datetime, page: int = 0, size: int = 200, date_filter: str = "REGDATE") -> List[Dict]:
         """Fetch a single page of reservations from Naver API.
 
@@ -129,6 +161,7 @@ class RealReservationProvider:
             chunk_start = datetime.strptime(from_date, "%Y-%m-%d")
             all_data = []
             async with httpx.AsyncClient() as client:
+                await self._extend_privacy_session(client)
                 while chunk_start < now:
                     chunk_end = min(chunk_start + timedelta(days=30), now)
                     # 페이징
@@ -151,6 +184,7 @@ class RealReservationProvider:
             tomorrow_dt = today_dt + timedelta(days=1)
 
             async with httpx.AsyncClient() as client:
+                await self._extend_privacy_session(client)
                 reg_data = await self._fetch_page(client, reg_start, reg_end, date_filter="REGDATE")
                 use_data = await self._fetch_page(client, today_dt, tomorrow_dt, date_filter="USEDATE")
 
@@ -291,6 +325,7 @@ class RealReservationProvider:
 
         try:
             async with httpx.AsyncClient() as client:
+                await self._extend_privacy_session(client)
                 all_data = []
                 page = 0
                 while True:
